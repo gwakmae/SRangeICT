@@ -1,6 +1,6 @@
 //+------------------------------------------------------------------+
 //|  Include/SRI_Alert.mqh                                           |
-//|  알림 로직 – KST 변환 + 3캔들 근거 + 패턴 상세 설명            |
+//|  알림 로직 – KST 변환 + 3캔들 근거 + 패턴 상세 설명               |
 //+------------------------------------------------------------------+
 #ifndef SRI_ALERT_MQH
 #define SRI_ALERT_MQH
@@ -13,7 +13,7 @@
 //--------------------------------------------------------------------
 static long     g_brokerUtcOffsetSec = 0;
 static bool     g_offsetDetected     = false;
-static datetime g_lastAlertBar[3]    = {0, 0, 0}; // 0=FVG, 1=IFVG, 2=CISD
+static datetime g_lastAlertBar[3]    = {0, 0, 0};
 
 //--------------------------------------------------------------------
 // 브로커 UTC 오프셋 감지 (최초 1회)
@@ -111,9 +111,9 @@ string _OHLCLine(string label, const MqlRates &r)
 }
 
 //--------------------------------------------------------------------
-// 구분선
+// 구분선 (짧게)
 //--------------------------------------------------------------------
-string _Sep() { return "────────────────────────────────"; }
+string _Sep() { return "─"; }
 
 //--------------------------------------------------------------------
 // 초기화
@@ -212,7 +212,6 @@ void _SendIFVGAlert(IFVGItem &item, ENUM_TIMEFRAMES tf)
    string tfShort = _AlertTFShort(tf);
    int    sec     = PeriodSeconds(tf);
 
-   // tOriginBar = 원본 FVG 가운데봉(2봉) 시간
    datetime t1Fvg = item.tOriginBar - sec;
    datetime t2Fvg = item.tOriginBar;
    datetime t3Fvg = item.tOriginBar + sec;
@@ -233,7 +232,6 @@ void _SendIFVGAlert(IFVGItem &item, ENUM_TIMEFRAMES tf)
    string rf3line  = okF3  ? _OHLCLine("원본3봉 "+kstFVG3, RF3)  : "  [원본3봉] 데이터 없음";
    string rinvline = okInv ? _OHLCLine("무력화봉 "+kstInv,  Rinv) : "  [무력화봉] 데이터 없음";
 
-   // item.isBull = IFVG 방향 (원본 FVG 의 반대)
    string invReason = !item.isBull
       ? StringFormat("  무력화봉 종가(%s) → 하단(%s) 하향 돌파\n  원본 상승FVG → iFVG(저항) 전환",
            okInv ? _PriceFmt(Rinv.close) : "N/A", _PriceFmt(item.bot))
@@ -315,7 +313,8 @@ void _SendCISDAlert(CISDItem &item, ENUM_TIMEFRAMES tf)
       "감지 근거:\n"
       "%s\n"
       "%s",
-      
+
+      sym, tfShort, dir,
       _Sep(),
       kstBreak, tfLabel,
       _Sep(),

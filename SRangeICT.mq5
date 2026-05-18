@@ -1,9 +1,10 @@
 //+------------------------------------------------------------------+
 //|                          SRangeICT.mq5                           |
 //|   Set Range 구역 내 FVG / IFVG / CISD 실시간 감지 인디케이터     |
+//|   ★ v1.12: 자동 확장 조건 수정 (>=)                              |
 //+------------------------------------------------------------------+
 #property copyright   "SRangeICT"
-#property version     "1.08"
+#property version     "1.12"
 #property description "Set Range 구역 FVG / IFVG / CISD 감지 인디케이터"
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -23,29 +24,45 @@
 #define SRI_OBJ_EXPIRED_LABEL  SRI_PREFIX "expired_label"
 #define SRI_OBJ_EXPIRED_BANNER SRI_PREFIX "expired_banner"
 
+static datetime s_lastProcessedBar = 0;
+
 //+------------------------------------------------------------------+
 int OnInit()
 {
    SRI_AlertInit();
    SRI_CreateButtons();
+
+   datetime tStart = iTime(_Symbol, PERIOD_CURRENT, InpStartBarsAgo);
+   datetime tEnd;
+
+   if(InpAutoExtendEnd)
+   {
+      datetime curBar = iTime(_Symbol, PERIOD_CURRENT, 0);
+      int sec = PeriodSeconds(PERIOD_CURRENT);
+      tEnd = curBar + 2 * sec;  // 2봉 뒤
+   }
+   else
+   {
+      tEnd = iTime(_Symbol, PERIOD_CURRENT, InpEndBarsAgo);
+   }
+
+   if(tEnd == 0) tEnd = TimeCurrent();
+   SRI_CreateRangeVLines(tStart, tEnd);
+
+   PrintFormat("[SRI] SetRange 자동 생성: start=%s (%d봉 전), end=%s%s",
+               TimeToString(tStart, TIME_MINUTES), InpStartBarsAgo,
+               TimeToString(tEnd,   TIME_MINUTES),
+               InpAutoExtendEnd ? " (자동확장, 2봉뒤)" : "");
+
    Comment("SRangeICT 로딩 중...");
-   EventSetTimer(1);
    return INIT_SUCCEEDED;
 }
 
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
 {
-   EventKillTimer();
-   SRI_Cleanup(false);   // ← false: 버튼도 함께 삭제
+   SRI_Cleanup(false);
    Comment("");
-}
-
-//+------------------------------------------------------------------+
-void OnTimer()
-{
-   ChartSetInteger(0, CHART_BRING_TO_TOP, true);
-   EventKillTimer();
 }
 
 //+------------------------------------------------------------------+
@@ -58,7 +75,8 @@ void OnChartEvent(const int id,
 
    if(SRI_IsClearClick(sparam))
    {
-      SRI_Cleanup(true);    // ← true: 버튼 보존
+      SRI_Cleanup(true);
+      SRI_DeleteRangeVLines();
       ObjectSetInteger(0, SRI_BTN_CLEAR, OBJPROP_STATE, false);
       ChartRedraw();
       return;
@@ -109,26 +127,44 @@ int OnCalculate(const int      rates_total,
                 const long     &volume[],
                 const int      &spread[])
 {
-   //--- 버튼이 없으면 재생성
+   // 버튼이 없으면 재생성
    if(ObjectFind(0, SRI_BTN_REFRESH) < 0)
       SRI_CreateButtons();
 
-   //--- 새 봉 가드
-   static datetime s_lastBar = 0;
-   datetime curBar = iTime(_Symbol, InpScanTF, 0);
-   if(curBar == 0) return rates_total;
+   // 새 봉 감지 (자동 확장용)
+   datetime curBar = time[rates_total - 1];
+   bool isNewBar = (s_lastProcessedBar != 0 && curBar != s_lastProcessedBar);
+   if(isNewBar)
+   {
+      s_lastProcessedBar = curBar;
 
-   if(!g_forceRescan && curBar == s_lastBar && prev_calculated > 0)
-      return rates_total;
+      // 자동 확장: 새 봉이 형성될 때 종료선 업데이트
+      if(g_autoExtend && SRI_HasRangeVLines())
+      {
+         datetime rStart = 0, rEnd = 0;
+         if(SRI_ReadRange(rStart, rEnd))
+         {
+            // ★ 조건: curBar >= rEnd (>= 로 변경)
+            if(curBar >= rEnd)
+            {
+               int sec = PeriodSeconds(InpScanTF);
+               SRI_UpdateRangeEnd(curBar + 2 * sec);
+               PrintFormat("[SRI] 자동 확장: 종료선 → %s (2봉 뒤)",
+                           TimeToString(curBar + 2 * sec, TIME_MINUTES));
+            }
+         }
+      }
+   }
+   else if(s_lastProcessedBar == 0)
+   {
+      s_lastProcessedBar = curBar;
+   }
 
-   s_lastBar     = curBar;
-   g_forceRescan = false;
-
-   //--- SetRange 수직선 읽기
+   // SetRange 수직선 읽기
    datetime rStart = 0, rEnd = 0;
    bool isRange = SRI_ReadRange(rStart, rEnd);
 
-   //--- 봉 데이터 로드
+   // 봉 데이터 로드
    MqlRates R[];
    ArraySetAsSeries(R, false);
 
@@ -142,8 +178,7 @@ int OnCalculate(const int      rates_total,
       return rates_total;
    }
 
-   //--- ★ 핵심: 마지막 봉이 현재 진행 중인 봉이면 제거
-   //    R[]의 마지막 봉 시간 == curBar(현재 열린봉) 이면 미확정 봉 → 제거
+   // 마지막 미확정 봉 제거
    int rSize = ArraySize(R);
    if(rSize > 0 && R[rSize-1].time == curBar)
    {
@@ -157,40 +192,46 @@ int OnCalculate(const int      rates_total,
       return rates_total;
    }
 
-   //--- 기존 객체 정리 (버튼 보존)
+   // 새 봉 또는 강제 재스캔이 아니면 리턴
+   if(!g_forceRescan && !isNewBar && prev_calculated > 0)
+      return rates_total;
+
+   g_forceRescan = false;
+
+   // 기존 객체 정리
    SRI_Cleanup(true);
 
-   //--- 스캔
+   // 스캔
    FVGItem  fvgs[];
    IFVGItem ifvgs[];
    CISDItem cisds[];
    SRI_ScanAll(R, fvgs, ifvgs, cisds);
 
-   //--- 만료 판정
+   // 만료 판정
    bool isExpired = isRange && SRI_IsRangeExpired(rEnd);
 
-   //--- 박스 우측 끝
+   // 박스 우측 끝
    datetime tRight = SRI_BoxRightTime();
 
-   //--- 만료 마커
+   // 만료 마커
    if(isExpired)
       _DrawExpiredMarker(rEnd);
 
-   //--- 그리기
+   // 그리기
    if(g_showFVG)  SRI_DrawFVG(fvgs,  tRight);
    if(g_showIFVG) SRI_DrawIFVG(ifvgs, tRight);
    if(g_showCISD) SRI_DrawCISD(cisds, tRight);
 
-   //--- 범례
+   // 범례
    SRI_DrawLegend(g_showFVG  ? ArraySize(fvgs)  : 0,
                   g_showIFVG ? ArraySize(ifvgs) : 0,
                   g_showCISD ? ArraySize(cisds) : 0,
                   isRange, rStart, rEnd);
 
-   //--- 알람
+   // 알람
    SRI_CheckAlerts(fvgs, ifvgs, cisds, isRange, rStart, rEnd);
 
-   //--- 만료 알림
+   // 만료 알림
    static datetime s_expiredAlertedRange = 0;
    if(isExpired)
    {
@@ -213,28 +254,29 @@ int OnCalculate(const int      rates_total,
 
       _DrawCornerLabel(SRI_OBJ_EXPIRED_BANNER,
          InpLegendX, InpLegendY - 18,
-         "⚠ RANGE EXPIRED — 새 SetRange 필요",
+         "⚠ RANGE EXPIRED — SetRange 버튼 클릭",
          clrRed, InpLegendFS+1);
    }
 
-   //--- Comment
+   // Comment
+   string modeStr = isRange
+      ? StringFormat("Range: %s~%s",
+                     TimeToString(rStart, TIME_MINUTES),
+                     TimeToString(rEnd,   TIME_MINUTES))
+      : "범위 없음 (SetRange 버튼 클릭)";
+   string extendStr = g_autoExtend ? "  ⚡AUTO" : "";
+
    Comment(StringFormat(
-      "SRangeICT v1.08  [%s %s]\n"
+      "SRangeICT v1.12  [%s %s]\n"
       "모드: %s%s\n"
-      "확정봉: %d봉  /  FVG: %d   IFVG: %d   CISD: %d  (표시 제한: %d/%d/%d)\n"
+      "확정봉: %d봉  /  FVG: %d   IFVG: %d   CISD: %d\n"
       "마지막 스캔: %s",
       _Symbol, EnumToString(InpScanTF),
-      isRange
-         ? StringFormat("RANGE %s~%s",
-                        TimeToString(rStart, TIME_MINUTES),
-                        TimeToString(rEnd,   TIME_MINUTES))
-         : StringFormat("RECENT %d봉", InpLookback),
-      isExpired ? "  ⚠ EXPIRED" : "",
+      modeStr, extendStr,
       rSize,
       g_showFVG  ? ArraySize(fvgs)  : 0,
       g_showIFVG ? ArraySize(ifvgs) : 0,
       g_showCISD ? ArraySize(cisds) : 0,
-      InpMaxFVG, InpMaxIFVG, InpMaxCISD,
       TimeToString(TimeCurrent(), TIME_DATE|TIME_MINUTES)
    ));
 

@@ -1,7 +1,6 @@
 //+------------------------------------------------------------------+
 //|                       SRI_RangeGate.mqh                          |
-//|   SetRange 수직선 읽기 + 차트 우측 시간 계산 + 객체 정리         |
-//|   + 범위 만료 / 진행률 유틸리티                                  |
+//|   SetRange 수직선 읽기 + 생성 + 자동 확장                        |
 //+------------------------------------------------------------------+
 #ifndef SRI_RANGEGATE_MQH
 #define SRI_RANGEGATE_MQH
@@ -9,8 +8,6 @@
 #include "SRI_Defines.mqh"
 #include "SRI_Inputs.mqh"
 
-//+------------------------------------------------------------------+
-//| 수직선 두 개에서 범위 읽기                                        |
 //+------------------------------------------------------------------+
 bool SRI_ReadRange(datetime &out_start, datetime &out_end)
 {
@@ -28,8 +25,6 @@ bool SRI_ReadRange(datetime &out_start, datetime &out_end)
 }
 
 //+------------------------------------------------------------------+
-//| 범위 만료 상태 확인                                               |
-//+------------------------------------------------------------------+
 bool SRI_IsRangeExpired(const datetime rEnd)
 {
    if(rEnd == 0) return false;
@@ -38,8 +33,6 @@ bool SRI_IsRangeExpired(const datetime rEnd)
    return (curBar > rEnd);
 }
 
-//+------------------------------------------------------------------+
-//| 범위 진행률                                                        |
 //+------------------------------------------------------------------+
 double SRI_RangeProgress(const datetime rStart, const datetime rEnd)
 {
@@ -50,8 +43,6 @@ double SRI_RangeProgress(const datetime rStart, const datetime rEnd)
    return (double)(now - rStart) / (double)(rEnd - rStart);
 }
 
-//+------------------------------------------------------------------+
-//| 차트 우측 가시 시간 (라벨/배너용 fallback)                        |
 //+------------------------------------------------------------------+
 datetime SRI_RightTime()
 {
@@ -83,11 +74,6 @@ datetime SRI_RightTime()
 }
 
 //+------------------------------------------------------------------+
-//| 박스/라인의 우측 끝 시간                                          |
-//|  - InpBoxRightBars > 0 : 현재봉 + N봉                            |
-//|  - InpBoxRightBars = 0 : SRI_RightTime() (차트 우측끝)           |
-//|  → 박스 다발이 우측에서 자연스럽게 끝나도록 제한                  |
-//+------------------------------------------------------------------+
 datetime SRI_BoxRightTime()
 {
    if(InpBoxRightBars <= 0)
@@ -102,9 +88,6 @@ datetime SRI_BoxRightTime()
 }
 
 //+------------------------------------------------------------------+
-//| SRI_ 접두사 객체 일괄 삭제                                        |
-//| keepButtons: true=버튼 보존, false=버튼도 삭제                    |
-//+------------------------------------------------------------------+
 void SRI_Cleanup(bool keepButtons = true)
 {
    int total   = ObjectsTotal(0, -1, -1);
@@ -113,13 +96,8 @@ void SRI_Cleanup(bool keepButtons = true)
    {
       string nm = ObjectName(0, i, -1, -1);
 
-      // 외부 객체(SetRange 수직선) 보존
       if(nm == SRI_VLINE_START || nm == SRI_VLINE_END) continue;
-
-      // 버튼 보존 여부
       if(keepButtons && StringFind(nm, SRI_PREFIX "btn_") == 0) continue;
-
-      // SRI_ 접두사 객체만 삭제
       if(StringFind(nm, SRI_PREFIX) == 0)
       {
          if(ObjectDelete(0, nm)) removed++;
@@ -127,6 +105,117 @@ void SRI_Cleanup(bool keepButtons = true)
    }
    if(removed > 0)
       PrintFormat("[SRI] 기존 객체 %d개 정리", removed);
+}
+
+//+------------------------------------------------------------------+
+//|  수직선 생성                                                      |
+//+------------------------------------------------------------------+
+void SRI_CreateRangeVLines(datetime tStart, datetime tEnd)
+{
+   // 기존 수직선 삭제
+   if(ObjectFind(0, SRI_VLINE_START) >= 0)       ObjectDelete(0, SRI_VLINE_START);
+   if(ObjectFind(0, SRI_VLINE_END) >= 0)         ObjectDelete(0, SRI_VLINE_END);
+   if(ObjectFind(0, SRI_VLINE_START_LABEL) >= 0) ObjectDelete(0, SRI_VLINE_START_LABEL);
+   if(ObjectFind(0, SRI_VLINE_END_LABEL) >= 0)   ObjectDelete(0, SRI_VLINE_END_LABEL);
+
+   // 시작선
+   if(!ObjectCreate(0, SRI_VLINE_START, OBJ_VLINE, 0, tStart, 0))
+   {
+      PrintFormat("[SRI] 시작선 생성 실패: %d", GetLastError());
+      return;
+   }
+   ObjectSetInteger(0, SRI_VLINE_START, OBJPROP_COLOR,      InpStartColor);
+   ObjectSetInteger(0, SRI_VLINE_START, OBJPROP_STYLE,      InpRangeStyle);
+   ObjectSetInteger(0, SRI_VLINE_START, OBJPROP_WIDTH,      InpRangeLineWidth);
+   ObjectSetInteger(0, SRI_VLINE_START, OBJPROP_SELECTABLE, true);
+   ObjectSetInteger(0, SRI_VLINE_START, OBJPROP_SELECTED,   false);
+   ObjectSetInteger(0, SRI_VLINE_START, OBJPROP_BACK,       false);
+   ObjectSetString (0, SRI_VLINE_START, OBJPROP_TOOLTIP,    "SRI 범위 시작 [드래그로 조정]");
+
+   // 종료선
+   if(!ObjectCreate(0, SRI_VLINE_END, OBJ_VLINE, 0, tEnd, 0))
+   {
+      PrintFormat("[SRI] 종료선 생성 실패: %d", GetLastError());
+      return;
+   }
+   ObjectSetInteger(0, SRI_VLINE_END, OBJPROP_COLOR,      InpEndColor);
+   ObjectSetInteger(0, SRI_VLINE_END, OBJPROP_STYLE,      InpRangeStyle);
+   ObjectSetInteger(0, SRI_VLINE_END, OBJPROP_WIDTH,      InpRangeLineWidth);
+   ObjectSetInteger(0, SRI_VLINE_END, OBJPROP_SELECTABLE, true);
+   ObjectSetInteger(0, SRI_VLINE_END, OBJPROP_SELECTED,   false);
+   ObjectSetInteger(0, SRI_VLINE_END, OBJPROP_BACK,       false);
+   ObjectSetString (0, SRI_VLINE_END, OBJPROP_TOOLTIP,    "SRI 범위 종료 [드래그로 조정]");
+
+   // 라벨
+   double pHi = ChartGetDouble(0, CHART_PRICE_MAX, 0);
+   double pLo = ChartGetDouble(0, CHART_PRICE_MIN, 0);
+   double pLabel = (pHi > pLo) ? pHi - (pHi - pLo) * 0.01
+                                : SymbolInfoDouble(_Symbol, SYMBOL_BID);
+
+   if(InpRangeShowLabel)
+   {
+      if(!ObjectCreate(0, SRI_VLINE_START_LABEL, OBJ_TEXT, 0, tStart, pLabel))
+         PrintFormat("[SRI] 시작 라벨 생성 실패: %d", GetLastError());
+      else
+      {
+         ObjectSetString (0, SRI_VLINE_START_LABEL, OBJPROP_TEXT,      "◀ START");
+         ObjectSetInteger(0, SRI_VLINE_START_LABEL, OBJPROP_COLOR,     InpStartColor);
+         ObjectSetString (0, SRI_VLINE_START_LABEL, OBJPROP_FONT,      "Trebuchet MS");
+         ObjectSetInteger(0, SRI_VLINE_START_LABEL, OBJPROP_FONTSIZE,  InpRangeLabelSize);
+         ObjectSetInteger(0, SRI_VLINE_START_LABEL, OBJPROP_ANCHOR,    ANCHOR_LEFT_UPPER);
+         ObjectSetInteger(0, SRI_VLINE_START_LABEL, OBJPROP_SELECTABLE, true);
+         ObjectSetInteger(0, SRI_VLINE_START_LABEL, OBJPROP_SELECTED,   false);
+      }
+
+      if(!ObjectCreate(0, SRI_VLINE_END_LABEL, OBJ_TEXT, 0, tEnd, pLabel))
+         PrintFormat("[SRI] 종료 라벨 생성 실패: %d", GetLastError());
+      else
+      {
+         ObjectSetString (0, SRI_VLINE_END_LABEL, OBJPROP_TEXT,      "END ▶");
+         ObjectSetInteger(0, SRI_VLINE_END_LABEL, OBJPROP_COLOR,     InpEndColor);
+         ObjectSetString (0, SRI_VLINE_END_LABEL, OBJPROP_FONT,      "Trebuchet MS");
+         ObjectSetInteger(0, SRI_VLINE_END_LABEL, OBJPROP_FONTSIZE,  InpRangeLabelSize);
+         ObjectSetInteger(0, SRI_VLINE_END_LABEL, OBJPROP_ANCHOR,    ANCHOR_LEFT_UPPER);
+         ObjectSetInteger(0, SRI_VLINE_END_LABEL, OBJPROP_SELECTABLE, true);
+         ObjectSetInteger(0, SRI_VLINE_END_LABEL, OBJPROP_SELECTED,   false);
+      }
+   }
+
+   ChartRedraw(0);
+}
+
+//+------------------------------------------------------------------+
+void SRI_DeleteRangeVLines()
+{
+   if(ObjectFind(0, SRI_VLINE_START) >= 0)       ObjectDelete(0, SRI_VLINE_START);
+   if(ObjectFind(0, SRI_VLINE_END) >= 0)         ObjectDelete(0, SRI_VLINE_END);
+   if(ObjectFind(0, SRI_VLINE_START_LABEL) >= 0) ObjectDelete(0, SRI_VLINE_START_LABEL);
+   if(ObjectFind(0, SRI_VLINE_END_LABEL) >= 0)   ObjectDelete(0, SRI_VLINE_END_LABEL);
+   ChartRedraw(0);
+}
+
+//+------------------------------------------------------------------+
+void SRI_UpdateRangeEnd(datetime tNew)
+{
+   if(ObjectFind(0, SRI_VLINE_END) >= 0)
+      ObjectSetInteger(0, SRI_VLINE_END, OBJPROP_TIME, 0, tNew);
+
+   if(InpRangeShowLabel && ObjectFind(0, SRI_VLINE_END_LABEL) >= 0)
+   {
+      double pHi = ChartGetDouble(0, CHART_PRICE_MAX, 0);
+      double pLo = ChartGetDouble(0, CHART_PRICE_MIN, 0);
+      double pLabel = (pHi > pLo) ? pHi - (pHi - pLo) * 0.01
+                                  : SymbolInfoDouble(_Symbol, SYMBOL_BID);
+      ObjectSetInteger(0, SRI_VLINE_END_LABEL, OBJPROP_TIME,  0, tNew);
+      ObjectSetDouble (0, SRI_VLINE_END_LABEL, OBJPROP_PRICE, 0, pLabel);
+   }
+}
+
+//+------------------------------------------------------------------+
+bool SRI_HasRangeVLines()
+{
+   return (ObjectFind(0, SRI_VLINE_START) >= 0 &&
+           ObjectFind(0, SRI_VLINE_END) >= 0);
 }
 
 #endif // SRI_RANGEGATE_MQH
