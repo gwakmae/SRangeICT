@@ -1,0 +1,19 @@
+# 📦 Build & Dependencies
+bin/
+obj/
+node_modules/
+packages/
+__pycache__/
+*.pyc
+
+# 💻 IDE & Editor
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+
+# 🌐 OS
+.DS_Store
+Thumbs.db
+desktop.ini
